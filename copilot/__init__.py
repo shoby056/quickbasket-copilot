@@ -1,0 +1,1 @@
+"""QuickBasket Support Copilot package."""

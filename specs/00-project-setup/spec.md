@@ -1,7 +1,7 @@
 # Spec: Project setup
 
 - Feature: 00 Project setup
-- Status: Checked
+- Status: Done
 
 > A spec says WHAT and WHY. No code, file names or libraries here.
 
