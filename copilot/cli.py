@@ -10,6 +10,7 @@ from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
 
 from copilot.agent import build_agent
 from copilot.config import get_model
@@ -43,40 +44,101 @@ def _message_text(content: Any) -> str:
     return str(content)
 
 
-def _stream_reply(agent: Any, user_input: str, config: dict[str, Any]) -> str:
-    """Show tool progress while streaming, and return the final reply text."""
-    if hasattr(agent, "stream"):
-        final_text = ""
-        for update in agent.stream(
-            {"messages": [HumanMessage(content=user_input)]},
-            config=config,
-            stream_mode="updates",
-        ):
-            if not isinstance(update, dict):
-                continue
-            for value in update.values():
-                if not isinstance(value, dict):
-                    continue
-                for message in value.get("messages", []):
-                    if not isinstance(message, AIMessage):
-                        continue
-                    if message.tool_calls:
-                        for call in message.tool_calls:
-                            if isinstance(call, dict):
-                                name = call.get("name")
-                            else:
-                                name = getattr(call, "name", None)
-                            if name:
-                                print(f"Tool: {name}")
-                    content = _message_text(message.content)
-                    if not message.tool_calls and content:
-                        final_text = content
-        return final_text
+def _print_approval_request(request: dict[str, Any]) -> None:
+    """Show the staff the tool name and arguments before a decision."""
+    name = str(request.get("name", "tool"))
+    args = request.get("args")
+    print("Refund approval needed.")
+    print(f"Tool: {name}")
+    if isinstance(args, dict):
+        for key, value in args.items():
+            print(f"{key}: {value}")
 
-    result = agent.invoke(
-        {"messages": [HumanMessage(content=user_input)]},
-        config=config,
-    )
+
+def _ask_staff_decision(request: dict[str, Any]) -> dict[str, str]:
+    """Read one approve/reject decision and its reason from the terminal."""
+    _print_approval_request(request)
+    decision = ""
+    while decision not in {"approve", "reject"}:
+        answer = input("Approve or reject? (approve/reject): ").strip().lower()
+        if answer in {"approve", "a", "yes", "y"}:
+            decision = "approve"
+        elif answer in {"reject", "r", "no", "n"}:
+            decision = "reject"
+        else:
+            print("Please type approve or reject.")
+    reason = ""
+    while not reason:
+        reason = input("Reason: ").strip()
+        if not reason:
+            print("Please give a reason.")
+    return {"type": decision, "message": reason}
+
+
+def _decisions_from_interrupts(interrupts: Any) -> list[dict[str, str]]:
+    """Turn LangGraph interrupts into the decisions the agent expects."""
+    requests: list[dict[str, Any]] = []
+    for item in interrupts:
+        value = getattr(item, "value", item)
+        if isinstance(value, dict):
+            action_requests = value.get("action_requests")
+            if isinstance(action_requests, list):
+                requests.extend(
+                    request for request in action_requests if isinstance(request, dict)
+                )
+    if not requests:
+        print("A staff decision is required.")
+        return [{"type": "reject", "message": "No approved refund details shown."}]
+    return [_ask_staff_decision(request) for request in requests]
+
+
+def _stream_reply(agent: Any, user_input: str, config: dict[str, Any]) -> str:
+    """Show tool progress, handle approvals, and return the final reply text."""
+    if hasattr(agent, "stream"):
+        payload: Any = {"messages": [HumanMessage(content=user_input)]}
+        while True:
+            final_text = ""
+            interrupts: Any = None
+            for update in agent.stream(
+                payload,
+                config=config,
+                stream_mode="updates",
+            ):
+                if not isinstance(update, dict):
+                    continue
+                if "__interrupt__" in update:
+                    interrupts = update["__interrupt__"]
+                    break
+                for value in update.values():
+                    if not isinstance(value, dict):
+                        continue
+                    for message in value.get("messages", []):
+                        if not isinstance(message, AIMessage):
+                            continue
+                        if message.tool_calls:
+                            for call in message.tool_calls:
+                                if isinstance(call, dict):
+                                    name = call.get("name")
+                                else:
+                                    name = getattr(call, "name", None)
+                                if name:
+                                    print(f"Tool: {name}")
+                        content = _message_text(message.content)
+                        if not message.tool_calls and content:
+                            final_text = content
+            if interrupts is None:
+                return final_text
+            decisions = _decisions_from_interrupts(interrupts)
+            payload = Command(resume={"decisions": decisions})
+
+    payload = {"messages": [HumanMessage(content=user_input)]}
+    while True:
+        result = agent.invoke(payload, config=config)
+        interrupts = result.get("__interrupt__") if isinstance(result, dict) else None
+        if not interrupts:
+            break
+        decisions = _decisions_from_interrupts(interrupts)
+        payload = Command(resume={"decisions": decisions})
     messages = result.get("messages", []) if isinstance(result, dict) else []
     for message in reversed(messages):
         if isinstance(message, AIMessage):

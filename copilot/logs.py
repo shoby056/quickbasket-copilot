@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from copilot.safety import mask_pii
+from copilot.safety import CANARY, mask_pii
 
 _ALLOWED_LEVELS = {"INFO", "WARNING", "ERROR"}
 _EVENT_LEVELS = {
@@ -45,8 +45,9 @@ def redact_secrets(text: str) -> str:
 
 
 def sanitize_text(text: str) -> str:
-    """Mask personal data and remove configured secrets from text."""
-    return redact_secrets(mask_pii(text))
+    """Mask personal data, remove configured secrets and hide the canary."""
+    sanitized = redact_secrets(mask_pii(text))
+    return sanitized.replace(CANARY, "[REDACTED]")
 
 
 def _sanitize_value(value: Any) -> Any:
