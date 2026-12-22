@@ -20,6 +20,13 @@ _EVENT_LEVELS = {
     "prompt_leak_blocked": "WARNING",
     "chat_flagged": "WARNING",
     "error": "ERROR",
+    "login": "INFO",
+    "escalated": "INFO",
+    "ticket_created": "INFO",
+    "ticket_updated": "INFO",
+    "refund_paid": "INFO",
+    "refund_ticket": "INFO",
+    "rate_limited": "WARNING",
 }
 _SUMMARY_KEYS = (
     "messages_in",
@@ -31,7 +38,7 @@ _SUMMARY_KEYS = (
     "refunds_rejected",
     "errors",
 )
-_SECRET_ENV_NAMES = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+_SECRET_ENV_NAMES = ("GOOGLE_API_KEY", "GEMINI_API_KEY", "QDRANT_API_KEY")
 
 
 def redact_secrets(text: str) -> str:
@@ -78,9 +85,14 @@ def log_event(
         text = raw_fields.get("text")
         raw_fields["chars"] = len(text) if isinstance(text, str) else 0
 
+    event_level = _EVENT_LEVELS[event]
+    if event == "login":
+        event_level = "WARNING" if raw_fields.get("ok") is False else "INFO"
+    elif event == "rate_limited":
+        event_level = "WARNING"
     record: dict[str, Any] = {
         "time": datetime.now().isoformat(timespec="seconds"),
-        "level": _EVENT_LEVELS[event],
+        "level": event_level,
         "event": event,
     }
     sanitized_fields = _sanitize_value(raw_fields)
