@@ -13,7 +13,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from copilot.config import get_embeddings, get_model, get_vector_client
+from copilot.config import (
+    get_db_path,
+    get_embeddings,
+    get_model,
+    get_vector_client,
+)
 from copilot.customer_agent import (
     build_customer_agent,
     chat_once,
@@ -69,77 +74,6 @@ class ChatRequest(BaseModel):
     message: str
 
 
-class _MinimalDesk:
-    """Small in-memory desk fallback until Feature 6 supplies TicketDesk."""
-
-    def __init__(self) -> None:
-        self._tickets: dict[str, dict[str, Any]] = {}
-        self._next = 1
-
-    def create(
-        self,
-        customer_id: str,
-        reason: str,
-        summary: str,
-        category: str = "other",
-        priority: str | None = None,
-        order_id: str | None = None,
-        chat_summary: str = "",
-        refund: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        for ticket in self._tickets.values():
-            if ticket["customer_id"] != customer_id:
-                continue
-            if ticket["status"] in {"resolved", "closed"}:
-                continue
-            same_order = order_id is not None and ticket["order_id"] == order_id
-            same_reason_without_order = (
-                order_id is None
-                and ticket["order_id"] is None
-                and ticket["reason"] == reason
-            )
-            if same_order or same_reason_without_order:
-                return {
-                    "ok": True,
-                    "ticket_id": ticket["ticket_id"],
-                    "status": ticket["status"],
-                    "existing": True,
-                }
-        ticket_id = f"T-{self._next:04d}"
-        self._next += 1
-        self._tickets[ticket_id] = {
-            "ticket_id": ticket_id,
-            "customer_id": customer_id,
-            "order_id": order_id,
-            "category": category,
-            "priority": priority or _REASON_PRIORITIES.get(reason, "normal"),
-            "status": "open",
-            "reason": reason,
-            "summary": summary,
-            "chat_summary": chat_summary,
-            "staff_reply": None,
-            "refund": refund,
-        }
-        return {
-            "ok": True,
-            "ticket_id": ticket_id,
-            "status": "open",
-            "existing": False,
-        }
-
-    def get(self, ticket_id: str) -> dict[str, Any] | None:
-        ticket = self._tickets.get(ticket_id)
-        return dict(ticket) if ticket is not None else None
-
-    def for_customer(self, customer_id: str) -> list[dict[str, Any]]:
-        keys = ("ticket_id", "status", "summary", "order_id", "staff_reply")
-        return [
-            {key: ticket.get(key) for key in keys}
-            for ticket in self._tickets.values()
-            if ticket["customer_id"] == customer_id
-        ]
-
-
 class _LazyHelpSearch:
     """Create the real help search from settings only on first use."""
 
@@ -166,13 +100,11 @@ class _LazyHelpSearch:
         return self._search.search(query)
 
 
-def _default_desk() -> Any:
-    """Use Feature 6 TicketDesk when present, else a minimal fallback."""
-    try:
-        from copilot.tickets import TicketDesk  # type: ignore[import-not-found]
-    except Exception:
-        return _MinimalDesk()
-    return TicketDesk(":memory:")
+def _default_desk(db_path: str, triage_model: Any = None) -> Any:
+    """Create the persistent Feature 6 TicketDesk from configured settings."""
+    from copilot.tickets import TicketDesk
+
+    return TicketDesk(db_path=db_path, model=triage_model)
 
 
 def _normalize_message(text: str) -> str:
@@ -234,8 +166,16 @@ def create_app(
 ) -> FastAPI:
     """Create the customer assistant FastAPI application."""
     active_model = model if model is not None else get_model()
-    active_store = store if store is not None else Store()
-    active_desk = desk if desk is not None else _default_desk()
+    db_path = get_db_path()
+    active_store = (
+        store if store is not None else Store(db_path=db_path)
+    )
+    triage_model = active_model if model is None else None
+    active_desk = (
+        desk
+        if desk is not None
+        else _default_desk(db_path, triage_model=triage_model)
+    )
     active_search = search if search is not None else _LazyHelpSearch()
     active_customers = (
         customers if customers is not None else load_customers()
@@ -451,6 +391,17 @@ def create_app(
                         reason=reason,
                         ticket_id=handover_ticket["ticket_id"],
                     )
+                    created_priority = _REASON_PRIORITIES.get(reason, "normal")
+                    try:
+                        created_ticket = active_desk.get(
+                            handover_ticket["ticket_id"]
+                        )
+                    except Exception:
+                        created_ticket = None
+                    if isinstance(created_ticket, dict):
+                        created_priority = created_ticket.get(
+                            "priority", created_priority
+                        )
                     log_event(
                         log_path_text,
                         "ticket_created",
@@ -458,7 +409,7 @@ def create_app(
                         customer_id=customer_id,
                         ticket_id=handover_ticket["ticket_id"],
                         reason=reason,
-                        priority=_REASON_PRIORITIES.get(reason, "normal"),
+                        priority=created_priority,
                     )
             except Exception as exc:
                 log_event(

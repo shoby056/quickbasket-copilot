@@ -583,15 +583,33 @@ def _build_tools(
             )
             if isinstance(result, dict) and result.get("ok"):
                 fields = _runtime_log_fields(runtime)
+                ticket_id = result.get("ticket_id")
+                priority = result.get("priority", "normal")
+                if ticket_id:
+                    try:
+                        stored = desk.get(ticket_id)
+                    except Exception:
+                        stored = None
+                    if isinstance(stored, dict):
+                        priority = stored.get("priority", priority)
                 log_event(
                     log_path,
                     "ticket_created",
                     level="INFO",
-                    ticket_id=result.get("ticket_id"),
+                    ticket_id=ticket_id,
                     reason=reason,
-                    priority=result.get("priority", "normal"),
+                    priority=priority,
                     **fields,
                 )
+                if ticket_id:
+                    log_event(
+                        log_path,
+                        "escalated",
+                        level="INFO",
+                        reason=reason,
+                        ticket_id=ticket_id,
+                        **fields,
+                    )
             return result
 
         args: dict[str, Any] = {"summary": summary, "reason": reason}
