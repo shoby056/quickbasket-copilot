@@ -21,6 +21,7 @@ _MAX_RETRIES = 3
 _DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 _DEFAULT_EMBEDDING_DIM = 768
 _DEFAULT_QDRANT_PATH = "qdrant_data"
+_DEFAULT_DB_PATH = "db/quickbasket.db"
 
 
 def _required_env(name: str) -> str:
@@ -78,6 +79,12 @@ def store_today() -> str:
     if parsed.isoformat() != value:
         raise ValueError("STORE_TODAY must be a valid YYYY-MM-DD date.")
     return value
+
+
+def get_db_path() -> str:
+    """Return the configured SQLite database path."""
+    raw = os.environ.get("DB_PATH", "").strip()
+    return raw or _DEFAULT_DB_PATH
 
 
 def _embedding_dim() -> int:
