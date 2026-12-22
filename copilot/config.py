@@ -11,11 +11,16 @@ from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.rate_limiters import InMemoryRateLimiter
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from qdrant_client import QdrantClient
 
 load_dotenv()
 
 _DEFAULT_REQUESTS_PER_MINUTE = 6
 _MAX_RETRIES = 3
+_DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+_DEFAULT_EMBEDDING_DIM = 768
+_DEFAULT_QDRANT_PATH = "qdrant_data"
 
 
 def _required_env(name: str) -> str:
@@ -75,12 +80,49 @@ def store_today() -> str:
     return value
 
 
+def _embedding_dim() -> int:
+    """Read and validate the embedding dimension setting."""
+    raw = os.environ.get("EMBEDDING_DIM")
+    if raw is None or not raw.strip():
+        return _DEFAULT_EMBEDDING_DIM
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise ValueError("EMBEDDING_DIM must be a positive integer.") from exc
+    if value <= 0:
+        raise ValueError("EMBEDDING_DIM must be a positive integer.")
+    return value
+
+
+def get_embeddings() -> GoogleGenerativeAIEmbeddings:
+    """Create the configured Google GenAI embedding model."""
+    api_key = _required_env("GOOGLE_API_KEY")
+    raw_model = os.environ.get("EMBEDDING_MODEL", "").strip()
+    model_name = raw_model or _DEFAULT_EMBEDDING_MODEL
+    return GoogleGenerativeAIEmbeddings(
+        model=model_name,
+        google_api_key=api_key,
+        output_dimensionality=_embedding_dim(),
+    )
+
+
+def get_vector_client() -> QdrantClient:
+    """Create a Qdrant client for the cloud when configured, else local."""
+    url = os.environ.get("QDRANT_URL", "").strip()
+    if url:
+        api_key = os.environ.get("QDRANT_API_KEY", "").strip()
+        return QdrantClient(url=url, api_key=api_key or None)
+    path = os.environ.get("QDRANT_PATH", "").strip() or _DEFAULT_QDRANT_PATH
+    return QdrantClient(path=path)
+
+
 def _safe_error_message(exc: Exception) -> str:
     """Return an error message with any configured API key hidden."""
     message = str(exc) or exc.__class__.__name__
-    api_key = os.environ.get("GOOGLE_API_KEY", "").strip()
-    if api_key:
-        message = message.replace(api_key, "[REDACTED]")
+    for name in ("GOOGLE_API_KEY", "QDRANT_API_KEY"):
+        secret = os.environ.get(name, "").strip()
+        if secret:
+            message = message.replace(secret, "[REDACTED]")
     return message
 
 
@@ -97,5 +139,21 @@ def _run_model_check() -> int:
     return 0
 
 
+def _run_rag_check() -> int:
+    """Check one embedding call and initialize the Qdrant client."""
+    try:
+        embeddings = get_embeddings()
+        vector = embeddings.embed_query("QuickBasket RAG setup check")
+        print(f"Embedding length: {len(vector)}")
+        get_vector_client()
+    except Exception as exc:
+        print(f"RAG check failed: {_safe_error_message(exc)}", file=sys.stderr)
+        return 1
+    print("Qdrant OK")
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] and sys.argv[1] == "rag":
+        raise SystemExit(_run_rag_check())
     raise SystemExit(_run_model_check())
