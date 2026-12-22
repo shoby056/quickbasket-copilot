@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
 from copilot.agent import build_agent
-from copilot.config import get_model
+from copilot.config import get_embeddings, get_model, get_vector_client
+from copilot.knowledge import build_index
 from copilot.logs import log_event, redact_secrets, sanitize_text, summarize_logs
 from copilot.store import Store
 
@@ -260,6 +263,28 @@ def print_recent_logs(
         print(_format_event(record))
 
 
+def run_rebuild_index() -> int:
+    """Rebuild the help-center Qdrant index from the configured settings."""
+    collection = (
+        os.environ.get("QDRANT_COLLECTION", "").strip() or "quickbasket_help"
+    )
+    try:
+        client = get_vector_client()
+        embeddings = get_embeddings()
+        counts = build_index(client, embeddings, collection=collection)
+    except Exception as exc:
+        message = str(exc) or exc.__class__.__name__
+        for name in ("GOOGLE_API_KEY", "QDRANT_API_KEY"):
+            secret = os.environ.get(name, "").strip()
+            if secret:
+                message = message.replace(secret, "[REDACTED]")
+        print(f"Rebuild index failed: {message}", file=sys.stderr)
+        return 1
+    print(f"Pages: {counts['pages']}")
+    print(f"Chunks: {counts['chunks']}")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Create the command-line parser for chat and log commands."""
     parser = argparse.ArgumentParser(prog="copilot.cli")
@@ -271,6 +296,9 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Show the last N log events in a readable form.",
+    )
+    subparsers.add_parser(
+        "rebuild-index", help="Rebuild the help-center search index."
     )
     return parser
 
@@ -286,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print_recent_logs(DEFAULT_LOG_PATH, args.last)
         return 0
+    if args.command == "rebuild-index":
+        return run_rebuild_index()
     return 2
 
 
