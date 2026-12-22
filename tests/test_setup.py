@@ -13,7 +13,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel
 
 from copilot import config
-from tests.fakes import FakeChatModel, tool_call
+from tests.fakes import FakeChatModel, fake_embeddings, memory_qdrant, tool_call
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -184,3 +184,127 @@ def test_S6c_fake_model_fails_when_script_is_exhausted() -> None:
     assert model.invoke([HumanMessage(content="Hello")]).content == "first reply"
     with pytest.raises(RuntimeError, match="exhausted"):
         model.invoke([HumanMessage(content="Again")])
+
+
+def test_P4_fake_embeddings_are_deterministic_size_64() -> None:
+    embeddings = fake_embeddings()
+    first = embeddings.embed_query("QuickBasket delivery")
+    second = embeddings.embed_query("QuickBasket delivery")
+
+    assert len(first) == 64
+    assert len(second) == 64
+    assert first == second
+    assert all(isinstance(value, float) for value in first)
+
+
+def test_P4_fake_embeddings_identical_and_different_text() -> None:
+    embeddings = fake_embeddings()
+
+    same = embeddings.embed_documents(["refund policy", "refund policy"])
+    other = embeddings.embed_query("delivery time")
+
+    assert same[0] == same[1]
+    assert same[0] != other
+
+
+def test_P4_memory_qdrant_is_usable_in_memory() -> None:
+    from qdrant_client.models import Distance, PointStruct, VectorParams
+
+    client = memory_qdrant()
+    client.create_collection(
+        collection_name="test_collection",
+        vectors_config=VectorParams(size=4, distance=Distance.COSINE),
+    )
+    client.upsert(
+        collection_name="test_collection",
+        points=[
+            PointStruct(id=1, vector=[0.1, 0.2, 0.3, 0.4], payload={"text": "hi"})
+        ],
+    )
+
+    assert client.count("test_collection").count == 1
+    assert client.retrieve("test_collection", [1])[0].payload == {"text": "hi"}
+
+
+def test_P3_get_embeddings_reads_settings_without_task_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: dict[str, Any] = {}
+
+    class SpyEmbeddings:
+        def __init__(self, **kwargs: Any) -> None:
+            calls.update(kwargs)
+
+    monkeypatch.setattr(config, "GoogleGenerativeAIEmbeddings", SpyEmbeddings)
+    monkeypatch.setenv("GOOGLE_API_KEY", "dummy-google-key")
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_DIM", raising=False)
+
+    config.get_embeddings()
+
+    assert calls["model"] == "gemini-embedding-001"
+    assert calls["google_api_key"] == "dummy-google-key"
+    assert calls["output_dimensionality"] == 768
+    assert "task_type" not in calls
+
+    monkeypatch.setenv("EMBEDDING_MODEL", "custom-embed-model")
+    monkeypatch.setenv("EMBEDDING_DIM", "384")
+    config.get_embeddings()
+
+    assert calls["model"] == "custom-embed-model"
+    assert calls["output_dimensionality"] == 384
+    assert "task_type" not in calls
+
+    monkeypatch.setenv("EMBEDDING_DIM", "bad")
+    with pytest.raises(ValueError, match="EMBEDDING_DIM"):
+        config.get_embeddings()
+
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="GOOGLE_API_KEY"):
+        config.get_embeddings()
+
+
+def test_P3_vector_client_selects_local_when_url_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def spy_client(**kwargs: Any) -> object:
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(config, "QdrantClient", spy_client)
+    monkeypatch.setenv("QDRANT_URL", "")
+    monkeypatch.delenv("QDRANT_PATH", raising=False)
+
+    config.get_vector_client()
+
+    assert calls == [{"path": "qdrant_data"}]
+
+    monkeypatch.setenv("QDRANT_PATH", "custom_qdrant")
+    config.get_vector_client()
+
+    assert calls[-1] == {"path": "custom_qdrant"}
+
+
+def test_P3_vector_client_selects_cloud_when_url_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def spy_client(**kwargs: Any) -> object:
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(config, "QdrantClient", spy_client)
+    monkeypatch.setenv("QDRANT_URL", "https://example.cloud.qdrant.io:6333")
+    monkeypatch.setenv("QDRANT_API_KEY", "dummy-qdrant-key")
+
+    config.get_vector_client()
+
+    assert calls == [
+        {
+            "url": "https://example.cloud.qdrant.io:6333",
+            "api_key": "dummy-qdrant-key",
+        }
+    ]
