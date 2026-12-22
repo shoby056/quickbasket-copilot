@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from copilot.config import (
@@ -460,5 +461,13 @@ def create_app(
             "sources": sources,
             "ticket": ticket,
         }
+
+    frontend_dir = Path(__file__).resolve().parents[1] / "web"
+    if frontend_dir.is_dir():
+        app.mount(
+            "/",
+            StaticFiles(directory=str(frontend_dir), html=True),
+            name="web",
+        )
 
     return app

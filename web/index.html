@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="QuickBasket customer support chat">
+    <title>QuickBasket Support</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">QB</span>
+          <div>
+            <h1>QuickBasket Support</h1>
+            <p class="brand-subtitle">Orders, delivery, products and refunds</p>
+          </div>
+        </div>
+        <p id="session-label" class="session-label" hidden></p>
+      </header>
+
+      <main class="app-main">
+        <section id="login-view" class="view login-view" aria-labelledby="login-heading">
+          <div class="card login-card">
+            <h2 id="login-heading">Sign in</h2>
+            <p class="muted">
+              Use your QuickBasket customer ID and the last 4 digits of your
+              phone number.
+            </p>
+            <form id="login-form" class="form" novalidate>
+              <label for="customer-id">Customer ID</label>
+              <input
+                id="customer-id"
+                name="customer_id"
+                type="text"
+                autocomplete="username"
+                placeholder="C-101"
+                autocapitalize="characters"
+                required
+              >
+
+              <label for="last4">Last 4 phone digits</label>
+              <input
+                id="last4"
+                name="last4"
+                type="password"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="4"
+                autocomplete="one-time-code"
+                placeholder="4567"
+                required
+              >
+
+              <p id="login-error" class="error-message" role="alert" aria-live="polite"></p>
+              <button id="login-button" class="button primary" type="submit">Sign in</button>
+            </form>
+            <p class="privacy-note">
+              Your session is private to this browser tab. Never share your
+              login details.
+            </p>
+          </div>
+        </section>
+
+        <section id="chat-view" class="view chat-view" aria-labelledby="chat-heading" hidden>
+          <div class="chat-toolbar">
+            <h2 id="chat-heading" class="sr-only">Support chat</h2>
+            <div class="toolbar-group">
+              <button id="tickets-button" class="button subtle" type="button" aria-expanded="false" aria-controls="tickets-panel">
+                My tickets
+              </button>
+              <button id="new-chat-button" class="button subtle" type="button">
+                New chat
+              </button>
+              <button id="logout-button" class="button subtle danger" type="button">
+                Log out
+              </button>
+            </div>
+          </div>
+
+          <section id="tickets-panel" class="card tickets-panel" aria-labelledby="tickets-heading" hidden>
+            <div class="panel-heading">
+              <h3 id="tickets-heading">My tickets</h3>
+              <button id="close-tickets-button" class="icon-button" type="button" aria-label="Close my tickets">
+                ×
+              </button>
+            </div>
+            <p id="tickets-status" class="muted" role="status" aria-live="polite"></p>
+            <div id="tickets-list" class="tickets-list"></div>
+          </section>
+
+          <div id="conversation" class="conversation" role="log" aria-live="polite" aria-label="Conversation"></div>
+
+          <p id="typing-indicator" class="typing-indicator" role="status" aria-live="polite" hidden>
+            QuickBasket is typing…
+          </p>
+
+          <form id="message-form" class="composer">
+            <label for="message-input" class="sr-only">Your message</label>
+            <textarea
+              id="message-input"
+              name="message"
+              rows="1"
+              dir="auto"
+              placeholder="Type your message…"
+              autocomplete="off"
+              required
+            ></textarea>
+            <button id="send-button" class="button primary send-button" type="submit">
+              Send
+            </button>
+          </form>
+
+          <div class="chat-actions">
+            <button id="talk-button" class="button handover" type="button">
+              Talk to a person
+            </button>
+            <p class="hint">Our team replies within 24 hours.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>
